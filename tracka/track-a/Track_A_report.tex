@@ -1,0 +1,178 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{graphicx}
+\title{Small-Data Defect Detection with ResNet-18\\on Tile, Bottle, and Hazelnut}
+\usepackage{fontspec}
+\IfFileExists{kaiu.ttf}
+  {\newfontfamily\authorcjk[Path=./]{kaiu.ttf}}
+  {\newfontfamily\authorcjk{FandolSong-Regular.otf}}
+\author{\IEEEauthorblockN{{\authorcjk 黃奕翔} (M11517060)\qquad {\authorcjk 楊鎮瑋} (M11517067)}
+\IEEEauthorblockA{CISE2181 Machine Learning, Fall 2026\\National Yunlin University of Science and Technology}}
+\makeatletter
+\newenvironment{placed}[1]{\par\medskip\centering\def\@captype{#1}}{\par\medskip}
+\makeatother
+\newcommand{\results}[2]{\begin{placed}{table}\caption{#1}\footnotesize #2\end{placed}}
+\newcommand{\evidence}[2]{\begin{placed}{figure}\includegraphics[width=\columnwidth]{#1}\caption{#2}\end{placed}}
+\begin{document}
+\maketitle
+\begin{abstract}
+We compare supervised binary defect classifiers under a small labeling budget on MVTec AD tile, bottle, and hazelnut. With a fixed subtype-stratified split and three training seeds, a scratch ResNet-18, frozen ImageNet backbone, and fully fine-tuned backbone attain macro AUROCs of 0.702, 0.988, and 0.884. Four augmentation ablations reveal different effects by product. A mask-verified example shows how cropping removes a defect while retaining its original label.
+\end{abstract}
+\begin{IEEEkeywords}
+industrial inspection, transfer learning, MVTec AD, defect classification
+\end{IEEEkeywords}
+\section{Introduction}
+Industrial inspection must detect rare defects while limiting false alarms on good products. A flaw may occupy only a few visible pixels after resizing. We implement Track A as supervised binary classification and examine two questions. Do ImageNet features help when a category has only a few dozen labeled training examples? Do training transforms preserve defect evidence equally well for a texture and two objects?
+\section{Dataset and splits}
+MVTec AD includes defect-free and defective images, with pixel masks for defective samples \cite{mvtec,mvtec2}. Tile represents texture; bottle and hazelnut represent objects. Images in the official test directories provide the labeled population. We map the subtype \texttt{good} to class 0 and the defect subtypes to class 1.
+\results{Data split counts shown as normal/defective.}{\begin{tabular}{lrrr}
+\hline
+Category & Train & Validation & Held-out \\
+\hline
+Tile & 13/33 & 3/9 & 17/42 \\
+Bottle & 8/24 & 2/7 & 10/32 \\
+Hazelnut & 16/28 & 4/7 & 20/35 \\
+\hline
+\end{tabular}}
+\newpage
+
+
+We stratify by original subtype, including \texttt{good}, when holding out roughly half the images per category. We then take 20\% of the development half for validation, again stratifying by subtype and rounding to whole images. Split seed 42 is fixed, and the same path manifest applies to all model runs. Held-out scoring begins after optimizer settings, checkpoints, and thresholds are fixed.
+\section{Method and metrics}
+Inputs are resized to $224\times224$ and normalized with ImageNet statistics. ResNet-18 \cite{resnet} outputs two logits and is trained with cross-entropy. The scratch baseline uses random initialization and no augmentation. The frozen variant trains a linear head on fixed ImageNet features and keeps backbone batch-normalization statistics fixed. Full fine-tuning updates all layers.
+
+Training uses batches of 16 for up to 30 epochs, stopping after six epochs without a decrease in validation loss. The minimum-validation-loss checkpoint is restored. Seeds 0, 1, and 2 change training randomness while preserving the split. The training run used CUDA, PyTorch 2.7.1+cu128, and commit \texttt{9aa9e02}.
+
+The defect score is the defective-class softmax probability. AUROC measures ranking. R@10 is the maximum held-out ROC recall with false-alarm rate (FAR) at most 10\%. For confusion matrices and threshold-based recall/FAR, we select the threshold that maximizes validation recall within the same FAR budget, choosing the highest threshold in a tie. This prioritizes recall within the false-alarm budget using development data. We report the mean and sample standard deviation over seeds. Macro averages first weight the three categories equally within each seed.
+
+\clearpage
+\section{Hyperparameter study}
+The search uses tile, seed 0, full fine-tuning, and no augmentation. We cross SGD (momentum 0.9) and AdamW \cite{adamw} with three learning rates and two weight decays. Validation AUROC ranks the settings, and lower validation loss breaks ties.
+\results{The 12 validation runs. Epoch denotes the restored checkpoint.}{\begin{tabular}{lrrrrr}
+\hline
+Opt. & LR & WD & Epoch & AUROC & Loss \\
+\hline
+SGD & 1e-03 & 0.0 & 30 & 1.000 & 0.167 \\
+SGD & 1e-03 & 0.05 & 30 & 1.000 & 0.165 \\
+SGD & 1e-04 & 0.0 & 30 & 1.000 & 0.332 \\
+SGD & 1e-04 & 0.05 & 30 & 1.000 & 0.331 \\
+SGD & 1e-05 & 0.0 & 30 & 0.852 & 0.493 \\
+SGD & 1e-05 & 0.05 & 30 & 0.852 & 0.493 \\
+AdamW & 1e-03 & 0.0 & 21 & 1.000 & 0.005 \\
+AdamW & 1e-03 & 0.05 & 19 & 1.000 & 0.010 \\
+AdamW & 1e-04 & 0.0 & 30 & 1.000 & 0.046 \\
+AdamW & 1e-04 & 0.05 & 30 & 1.000 & 0.046 \\
+AdamW & 1e-05 & 0.0 & 30 & 1.000 & 0.264 \\
+AdamW & 1e-05 & 0.05 & 30 & 1.000 & 0.264 \\
+\hline
+\end{tabular}}
+\evidence{results/hp_curves.png}{Training and validation loss for the best and worst configurations ranked by validation AUROC, then loss.}
+Ten settings reached validation AUROC 1.000. AdamW at $10^{-3}$ with weight decay 0 achieved the lowest loss among them. We freeze these settings for all comparison runs. The 12-image validation set has limited resolution for discriminating similarly ranked models.
+
+\newpage
+\section{Transfer-learning comparison}
+\results{Held-out results without augmentation. R@10 is recall at FAR $\leq0.10$.}{\begin{tabular}{llrr}
+\hline
+Category & Mode & AUROC & R@10 \\
+\hline
+Tile & Scratch & $0.696\pm0.072$ & $0.357\pm0.071$ \\
+Tile & Frozen & $0.993\pm0.001$ & $0.976\pm0.000$ \\
+Tile & Fine-tuned & $0.937\pm0.016$ & $0.794\pm0.073$ \\
+Bottle & Scratch & $0.681\pm0.089$ & $0.417\pm0.048$ \\
+Bottle & Frozen & $0.999\pm0.002$ & $1.000\pm0.000$ \\
+Bottle & Fine-tuned & $0.871\pm0.047$ & $0.729\pm0.048$ \\
+Hazelnut & Scratch & $0.730\pm0.122$ & $0.543\pm0.174$ \\
+Hazelnut & Frozen & $0.972\pm0.004$ & $0.924\pm0.016$ \\
+Hazelnut & Fine-tuned & $0.844\pm0.089$ & $0.600\pm0.244$ \\
+Macro & Scratch & $0.702\pm0.045$ & $0.439\pm0.076$ \\
+Macro & Frozen & $0.988\pm0.002$ & $0.967\pm0.005$ \\
+Macro & Fine-tuned & $0.884\pm0.017$ & $0.708\pm0.057$ \\
+\hline
+\end{tabular}}
+The frozen backbone led in all three categories, increasing macro AUROC by 0.286 over scratch and 0.104 over full fine-tuning. Its macro R@10 was 0.967, versus 0.439 for scratch and 0.708 for fine-tuning. This suggests that pretrained features are already informative at this training size. With few examples, updating the backbone at the selected rate could change useful features quickly. The experiment did not measure representation drift.
+
+Bottle reached 0.999 AUROC with frozen features. The stable overhead circular structure may help separate rim damage and contamination. Hazelnut reached 0.972 with frozen features and 0.844 with full fine-tuning. Variety in natural surface markings combined with few labels may make adaptation more sensitive to training seed. Sharing optimizer settings isolates the change in trainable layers or initialization, but a separate optimizer search for each mode could change the comparison.
+
+\begin{placed}{figure}
+\includegraphics[width=\columnwidth,height=2.55in,keepaspectratio]{results/defect_gallery.png}
+\caption{Training examples from MVTec AD. Each row shows a good sample, a separate defective sample, and the defective image's ground-truth mask. White pixels mark the annotated defect.}
+\end{placed}
+
+\clearpage
+\section{Augmentation study}
+We compare one training transform at a time against the same full fine-tuning pipeline without augmentation. Random resized crop samples area scale $[0.50,1.0]$. Color jitter changes brightness, contrast, and saturation by up to 0.3 and hue by up to 0.08. Gaussian blur uses a $9\times9$ kernel and sigma in $[0.5,3.0]$. Horizontal flip has probability 0.5. The evaluation transform is deterministic.
+\results{Held-out results. $\Delta$ is AUROC change from the matching no-augmentation condition.}{\begin{tabular}{llrrr}
+\hline
+Category & Aug. & AUROC & $\Delta$ & R@10 \\
+\hline
+Tile & Crop & $0.953\pm0.058$ & +0.016 & $0.833\pm0.189$ \\
+Tile & Jitter & $0.847\pm0.077$ & -0.090 & $0.659\pm0.172$ \\
+Tile & Blur & $0.721\pm0.200$ & -0.216 & $0.452\pm0.310$ \\
+Tile & Flip & $0.923\pm0.051$ & -0.014 & $0.770\pm0.122$ \\
+Bottle & Crop & $0.944\pm0.052$ & +0.073 & $0.896\pm0.095$ \\
+Bottle & Jitter & $0.973\pm0.028$ & +0.102 & $0.948\pm0.065$ \\
+Bottle & Blur & $0.970\pm0.002$ & +0.099 & $0.948\pm0.036$ \\
+Bottle & Flip & $0.936\pm0.067$ & +0.066 & $0.865\pm0.095$ \\
+Hazelnut & Crop & $0.885\pm0.069$ & +0.040 & $0.648\pm0.270$ \\
+Hazelnut & Jitter & $0.885\pm0.131$ & +0.040 & $0.705\pm0.297$ \\
+Hazelnut & Blur & $0.918\pm0.052$ & +0.073 & $0.819\pm0.108$ \\
+Hazelnut & Flip & $0.891\pm0.144$ & +0.046 & $0.781\pm0.280$ \\
+Macro & Crop & $0.927\pm0.028$ & +0.043 & $0.792\pm0.080$ \\
+Macro & Jitter & $0.902\pm0.070$ & +0.017 & $0.770\pm0.144$ \\
+Macro & Blur & $0.870\pm0.084$ & -0.015 & $0.740\pm0.127$ \\
+Macro & Flip & $0.917\pm0.045$ & +0.033 & $0.805\pm0.109$ \\
+\hline
+\end{tabular}}
+Crop gave the highest augmented macro AUROC, 0.927 versus 0.884 without augmentation. Flip had the highest augmented macro R@10, 0.805 versus 0.708 without augmentation. Ranking across all thresholds and ranking in the low-FAR region can favor different transforms.
+
+\newpage
+\subsection{Effects by category}
+Blur reduced tile AUROC from 0.937 to 0.721 but raised bottle from 0.871 to 0.970 and hazelnut from 0.844 to 0.918. Blur can remove fine marks on a texture, while smoothing small variations may help for objects with salient structure. Color jitter lowered tile AUROC by 0.090 and raised bottle AUROC by 0.102. These are descriptive effects on the fixed split.
+\evidence{results/augmentation_gallery.png}{Illustrative instances of the four transforms applied to the same tile crack. Jitter changes overall contrast, blur softens the narrow crack, and flipping moves it across the image.}
+\subsection{When cropping changes the label}
+\evidence{results/crop_evidence.png}{Tile training sample gray\_stroke/015. The cyan box outlines a crop that leaves all annotated defect pixels outside the retained region.}
+The retained crop contains zero annotated defect pixels despite its inherited defective label. The effect is possible within the area range of the random crop. The average AUROC improvement therefore coexists with incorrect labels for some transformed images. Mask inspection is useful for detecting this failure.
+
+\clearpage
+\section{Operating point and error analysis}
+\results{Confusion counts for full fine-tuning without augmentation at the validation-selected thresholds.}{\begin{tabular}{lrrrr}
+\hline
+Category & TN & FP & FN & TP \\
+\hline
+Tile & $15.0\pm1.0$ & $2.0\pm1.0$ & $7.3\pm2.3$ & $34.7\pm2.3$ \\
+Bottle & $8.0\pm2.6$ & $2.0\pm2.6$ & $8.3\pm3.1$ & $23.7\pm3.1$ \\
+Hazelnut & $19.0\pm1.7$ & $1.0\pm1.7$ & $17.7\pm4.2$ & $17.3\pm4.2$ \\
+Macro & $14.0\pm0.9$ & $1.7\pm0.9$ & $11.1\pm1.0$ & $25.2\pm1.0$ \\
+\hline
+\end{tabular}}
+\results{Recall and FAR at the same operating point.}{\begin{tabular}{lrr}
+\hline
+Category & Recall & FAR \\
+\hline
+Tile & $0.825\pm0.055$ & $0.118\pm0.059$ \\
+Bottle & $0.740\pm0.095$ & $0.200\pm0.265$ \\
+Hazelnut & $0.495\pm0.119$ & $0.050\pm0.087$ \\
+Macro & $0.687\pm0.028$ & $0.123\pm0.075$ \\
+\hline
+\end{tabular}}
+Each validation set has fewer than ten normal images. Thus the 10\% FAR constraint allows zero observed false alarms there, and a single high-scoring normal may strongly affect the threshold. Held-out operating FAR can differ.
+\evidence{results/errors.png}{Three unique misses (top) and false alarms (bottom) for full fine-tuning without augmentation, ranked by distance from the decision threshold.}
+
+\newpage
+\noindent\textit{Misses.} Tile glue strip 016 (seed 0, score 0.006, threshold 0.998) is translucent: the speckled surface is visible through the strip. Bottle chip 000 (seed 0, 0.003 vs. 0.949) lies on the lower-left rim beside a specular reflection. Bottle chip 009 (seed 0, 0.004 vs. 0.949) appears as a bright irregularity at the bottom of the otherwise intact ring. The small damaged areas could be underrepresented in the resized image.
+
+\smallskip
+\noindent\textit{False alarms.} Tile good 027 (seed 1, 0.978 vs. 0.046) shows contiguous dark mottling near the left edge. Tile good 022 (seed 1, 0.461 vs. 0.046) shows a large dark cluster left of center. Tile good 020 (seed 2, 0.993 vs. 0.966) has coarse patches and tiny bright flecks near the center. These normal pattern variations resemble local blemishes. The explanations are visual hypotheses about the model's errors.
+
+\section{Conclusion and limitations}
+Frozen ImageNet features achieved the highest AUROC and low-FAR recall in this comparison. Transform effects varied by category, and a crop can remove defects entirely. Reported deviations cover training randomness on one fixed split. Small splits limit the stability of the threshold and the estimated gains. Resizing may suppress fine defects, and this experiment does not estimate production performance on independent samples.
+
+\section*{Contributions and AI-tool use}
+The project owner selected Track A and the three categories. Codex assisted with implementation, experimental runs, figures, and report drafting. The experimental protocol follows the course brief and Topic 10 materials \cite{course}.
+\begin{thebibliography}{00}
+\bibitem{mvtec} P. Bergmann, M. Fauser, D. Sattlegger, and C. Steger, MVTec AD: A comprehensive real-world dataset for unsupervised anomaly detection, \emph{CVPR}, 2019.
+\bibitem{mvtec2} P. Bergmann, K. Batzner, M. Fauser, D. Sattlegger, and C. Steger, The MVTec anomaly detection dataset, \emph{IJCV}, vol. 129, no. 4, 2021.
+\bibitem{resnet} K. He, X. Zhang, S. Ren, and J. Sun, Deep residual learning for image recognition, \emph{CVPR}, 2016.
+\bibitem{adamw} I. Loshchilov and F. Hutter, Decoupled weight decay regularization, \emph{ICLR}, 2019.
+\bibitem{course} T.-L. M. Lee, \emph{CISE2181 Topic 10 and Midterm Project brief}, YunTech, Fall 2026.
+\end{thebibliography}
+\end{document}
