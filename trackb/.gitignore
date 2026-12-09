@@ -1,0 +1,12 @@
+.venv/
+.uv-cache/
+.weights/
+__pycache__/
+data/
+results/
+validation/
+trackb-smoke-*/
+.ipynb_checkpoints/
+submission/
+tmp/
+results_cpu/
